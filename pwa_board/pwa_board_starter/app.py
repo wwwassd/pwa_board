@@ -16,7 +16,7 @@ from urllib.parse import parse_qs, urlparse
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "api_server.db"
 INDEX_PATH = BASE_DIR / "index.html"
-HOST = "127.0.0.1"
+HOST = "0.0.0.0"
 PORT = int(os.environ.get("PORT", 8000))
 TOKEN_BYTES = 32
 PBKDF2_ITERATIONS = 210_000
