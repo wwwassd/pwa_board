@@ -32,6 +32,13 @@
     .post:last-child { border-bottom:0; }
     .post h3 { margin:0 0 6px; font-size:1rem; overflow-wrap:anywhere; }
     .post p { margin:0 0 7px; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .comment-area { margin-top:10px; padding:10px; background:#f8fafc; border-radius:10px; }
+    .comment-item { display:flex; gap:8px; justify-content:space-between; align-items:flex-start; padding:7px 0; border-bottom:1px solid var(--line); }
+    .comment-item:last-child { border-bottom:0; }
+    .comment-text { white-space:pre-wrap; overflow-wrap:anywhere; flex:1; }
+    .comment-form { display:flex; gap:8px; margin-top:8px; }
+    .comment-form input { margin:0; min-width:0; }
+    .comment-form button, .small-button { padding:7px 10px; font-size:.85rem; }
     .hidden { display:none !important; }
     .install { background:#0f766e; }
     @media (min-width:600px) { main { padding-top:24px; } .auth-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; } }
@@ -67,11 +74,11 @@
       <h2>회원가입</h2>
       <form id="registerForm">
         <label for="registerUsername">아이디 (3자 이상)</label>
-        <input id="registerUsername" name="username" minlength="3" autocomplete="username" required>
+        <input id="registerUsername" name="username" minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username" required>
         <label for="registerNickname">닉네임 (2~30자)</label>
         <input id="registerNickname" name="nickname" minlength="2" maxlength="30" autocomplete="nickname" required>
         <label for="registerPassword">비밀번호 (8자 이상)</label>
-        <input id="registerPassword" name="password" type="password" minlength="8" autocomplete="new-password" required>
+        <input id="registerPassword" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
         <button type="submit">회원가입</button>
       </form>
     </div>
@@ -97,6 +104,7 @@
 <script>
   const $ = (id) => document.getElementById(id);
   let installPrompt = null;
+  let currentUser = null;
   const getToken = () => sessionStorage.getItem("boardToken");
   const setStatus = (message) => { $("status").textContent = message; };
   const headers = (withAuth = false) => {
@@ -116,13 +124,62 @@
     $("writeArea").classList.toggle("hidden", !loggedIn);
     $("logoutButton").classList.toggle("hidden", !loggedIn);
   }
+  async function loadComments(postId, container) {
+    const list = document.createElement("div");
+    list.className = "comment-list";
+    list.textContent = "댓글을 불러오는 중...";
+    container.replaceChildren(list);
+    try {
+      const data = await api(`/posts/${postId}/comments`);
+      list.replaceChildren();
+      if (!data.comments || data.comments.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "아직 댓글이 없습니다.";
+        list.append(empty);
+      }
+      for (const comment of (data.comments || [])) {
+        const item = document.createElement("div");
+        item.className = "comment-item";
+        const text = document.createElement("div");
+        text.className = "comment-text";
+        const author = document.createElement("strong");
+        author.textContent = `${comment.author || comment.author_username || "사용자"}: `;
+        const body = document.createElement("span");
+        body.textContent = comment.content;
+        text.append(author, body);
+        item.append(text);
+        if (currentUser && Number(currentUser.id) === Number(comment.user_id)) {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "secondary small-button";
+          remove.textContent = "삭제";
+          remove.addEventListener("click", async () => {
+            if (!confirm("이 댓글을 삭제할까요?")) return;
+            try {
+              await api(`/comments/${comment.id}`, { method:"DELETE", headers:headers(true) });
+              await loadComments(postId, container);
+              await loadPosts();
+            } catch (error) { setStatus(error.message); }
+          });
+          item.append(remove);
+        }
+        list.append(item);
+      }
+    } catch (error) {
+      list.textContent = "댓글을 불러오지 못했습니다: " + error.message;
+    }
+  }
   async function loadPosts() {
     $("posts").replaceChildren(Object.assign(document.createElement("p"), { className:"muted", textContent:"게시글을 불러오는 중..." }));
     try {
       const data = await api("/posts?limit=50&offset=0");
       $("posts").replaceChildren();
       if (!data.posts || data.posts.length === 0) {
-        $("posts").innerHTML = '<p class="muted">아직 게시글이 없습니다. 첫 게시글을 작성해 보세요.</p>';
+        const empty = document.createElement("p");
+        empty.className = "muted";
+        empty.textContent = "아직 게시글이 없습니다. 첫 게시글을 작성해 보세요.";
+        $("posts").append(empty);
         return;
       }
       for (const post of data.posts) {
@@ -135,8 +192,49 @@
         const meta = document.createElement("div");
         meta.className = "muted";
         meta.textContent = `${post.author || post.author_username || "사용자"} · 댓글 ${post.comment_count ?? 0}개`;
-        article.append(title, content, meta);
+        const commentArea = document.createElement("section");
+        commentArea.className = "comment-area";
+        const commentHeading = document.createElement("strong");
+        commentHeading.textContent = "댓글";
+        const commentList = document.createElement("div");
+        commentArea.append(commentHeading, commentList);
+        if (getToken()) {
+          const form = document.createElement("form");
+          form.className = "comment-form";
+          const input = document.createElement("input");
+          input.name = "content";
+          input.placeholder = "댓글을 입력하세요 (최대 2,000자)";
+          input.maxLength = 2000;
+          input.required = true;
+          input.setAttribute("aria-label", "댓글 내용");
+          const button = document.createElement("button");
+          button.type = "submit";
+          button.textContent = "등록";
+          form.append(input, button);
+          form.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const value = input.value.trim();
+            if (!value || value.length > 2000) { setStatus("댓글은 1~2,000자로 입력해 주세요."); return; }
+            button.disabled = true;
+            try {
+              await api(`/posts/${post.id}/comments`, { method:"POST", headers:headers(true), body:JSON.stringify({content:value}) });
+              form.reset();
+              await loadComments(post.id, commentList);
+              await loadPosts();
+              setStatus("댓글을 등록했어요.");
+            } catch (error) { setStatus(error.message); }
+            finally { button.disabled = false; }
+          });
+          commentArea.append(form);
+        } else {
+          const hint = document.createElement("p");
+          hint.className = "muted";
+          hint.textContent = "댓글을 작성하려면 로그인해 주세요.";
+          commentArea.append(hint);
+        }
+        article.append(title, content, meta, commentArea);
         $("posts").append(article);
+        await loadComments(post.id, commentList);
       }
     } catch (error) {
       $("posts").textContent = "게시글을 불러오지 못했습니다: " + error.message;
@@ -178,9 +276,11 @@
       });
 
       sessionStorage.setItem("boardToken", data.token);
+      currentUser = data.user;
       formElement.reset();
       updateAuthUI();
       setStatus(`${data.user.nickname || data.user.username}님, 로그인됐어요.`);
+      await loadPosts();
     } catch (error) {
       console.error("로그인 오류:", error);
       setStatus(error.message);
@@ -190,8 +290,10 @@
     try { await api("/auth/logout", { method:"POST", headers:headers(true), body:"{}" }); }
     catch (_) { /* 로컬 토큰은 아래에서 제거합니다. */ }
     sessionStorage.removeItem("boardToken");
+    currentUser = null;
     updateAuthUI();
     setStatus("로그아웃했어요.");
+    await loadPosts();
   });
 $("postForm").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -232,10 +334,21 @@ $("postForm").addEventListener("submit", async (event) => {
       console.info("PWA 설치 기능은 localhost 또는 HTTPS 환경에서 사용할 수 있습니다.");
     }));
   }
-  updateAuthUI();
+  async function restoreSession() {
+    if (!getToken()) { updateAuthUI(); return; }
+    try {
+      const data = await api("/auth/me", { headers:headers(true) });
+      currentUser = data.user;
+    } catch (_) {
+      sessionStorage.removeItem("boardToken");
+      currentUser = null;
+      setStatus("로그인 시간이 만료됐어요. 다시 로그인해 주세요.");
+    }
+    updateAuthUI();
+  }
+  restoreSession().then(loadPosts);
   api("/health").then(() => setStatus("서버에 연결됐어요. 회원가입하거나 로그인해 보세요."))
     .catch(() => setStatus("서버 연결에 실패했어요. Python 서버가 실행 중인지 확인해 주세요."));
-  loadPosts();
 </script>
 </body>
 </html>
